@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Course Explorer</title>
+
+  <!-- ========== STYLES ========== -->
+  <style>
+    /* Root variables for colors */
+    :root {
+      --border: #ddd;
+      --muted: #666;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      line-height: 1.35;
+      margin: 0;
+      padding: 0;
+      color: #222;
+    }
+
+    header {
+      background: #fff;
+      padding: 18px 24px;
+      border-bottom: 4px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      text-align: center;
+    }
+
+    .container {
+      padding: 18px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    /* File loader + filter box shared styling */
+    .load, .controls {
+      background: #fafafa;
+      border: 1px solid var(--border);
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+
+    /* Filter layout */
+    .filter-form {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .filter-form label {
+      display: flex;
+      flex-direction: column;
+      font-size: 14px;
+    }
+
+    .filter-form select {
+      min-width: 140px;
+      padding: 6px;
+    }
+
+    #resetFilters {
+      padding: 6px 10px;
+    }
+
+    /* Main layout: list left, details right */
+    .content {
+      display: flex;
+      gap: 16px;
+    }
+
+    .course-list {
+      flex: 1;
+      max-width: 420px;
+      border: 1px solid var(--border);
+      padding: 8px;
+      overflow: auto;
+      height: 640px;
+    }
+
+    .course-item {
+      border: 1px solid var(--border);
+      padding: 12px;
+      margin: 8px 0;
+      background: #fff;
+      cursor: pointer;
+    }
+
+    .course-item:hover {
+      background: #f4f4f4;
+    }
+
+    .course-details {
+      flex: 2;
+      border: 1px solid var(--border);
+      padding: 18px;
+      min-height: 640px;
+      background: #fafafa;
+    }
+
+    .course-details h2 {
+      margin-top: 0;
+    }
+
+    .empty {
+      color: var(--muted);
+    }
+
+    .error {
+      color: #a00;
+      margin-top: 8px;
+    }
+
+    .bad {
+      color: #d00;
+    }
+
+    /* Mobile responsive layout */
+    @media (max-width: 900px) {
+      .content {
+        flex-direction: column;
+      }
+      .course-list {
+        height: 320px;
+      }
+      .course-details {
+        min-height: 320px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- ========== HEADER ========== -->
+  <header>
+    <h1>Course Explorer</h1>
+  </header>
+
+  <!-- ========== MAIN CONTENT ========== -->
+  <main class="container">
+
+    <!-- ========== LOAD JSON SECTION ========== -->
+    <section class="load">
+      <h2>Load Courses (JSON)</h2>
+      <input id="fileInput" type="file" accept="application/json" />
+      <div id="loadError" class="error" aria-live="polite"></div>
+    </section>
+
+    <!-- ========== FILTERS + SORTING SECTION ========== -->
+    <section class="controls">
+      <h2>Sort and Filter</h2>
+
+      <form id="filters" class="filter-form" onsubmit="return false;">
+        
+        <label>Department:
+          <select id="filter-department">
+            <option>All</option>
+          </select>
+        </label>
+
+        <label>Level:
+          <select id="filter-level">
+            <option>All</option>
+          </select>
+        </label>
+
+        <label>Credits:
+          <select id="filter-credits">
+            <option>All</option>
+          </select>
+        </label>
+
+        <label>Instructor:
+          <select id="filter-instructor">
+            <option>All</option>
+          </select>
+        </label>
+
+        <!-- Sorting dropdown -->
+        <label>Sort By:
+          <select id="sort-select">
+            <option value="none">None</option>
+            <option value="id-asc">ID (A→Z)</option>
+            <option value="id-desc">ID (Z→A)</option>
+            <option value="title-asc">Title (A→Z)</option>
+            <option value="title-desc">Title (Z→A)</option>
+            <option value="semester-asc">Semester (Earliest first)</option>
+            <option value="semester-desc">Semester (Latest first)</option>
+          </select>
+        </label>
+
+        <button id="resetFilters" type="button">Reset</button>
+      </form>
+    </section>
+
+    <!-- ========== COURSE LIST + DETAILS ========== -->
+    <section class="content">
+
+      <!-- Left: scrollable course list -->
+      <aside class="course-list" id="courseList" aria-label="Course list"></aside>
+
+      <!-- Right: details pane -->
+      <article class="course-details" id="courseDetails">
+        <p class="empty">No course selected. Load a file and click a course to see details.</p>
+      </article>
+    </section>
+  </main>
+
+  <!-- ========== JAVASCRIPT ========== -->
+<script>
+
+  /* 
+    Course class used to clean & normalize incoming JSON objects 
+  */
+  class Course {
+    constructor(obj) {
+      this.id = obj.id || "UNKNOWN";
+      this.title = obj.title || "No title";
+      this.department = obj.department || "Unknown";
+
+      // Convert level + credits safely to numbers
+      this.level = typeof obj.level === "number" ? obj.level : (parseInt(obj.level) || null);
+      this.credits = typeof obj.credits === "number" ? obj.credits : (parseInt(obj.credits) || null);
+
+      this.instructor = obj.instructor || "TBA";
+      this.description = obj.description || "";
+      this.semester = obj.semester || "Unknown";
+    }
+
+    // Create sortable numeric values for semesters (e.g., Fall 2024 → [2024, 3])
+    semesterKey() {
+      const seasonOrder = { Winter: 0, Spring: 1, Summer: 2, Fall: 3 };
+      const parts = this.semester.split(/[\s,]+/).filter(Boolean);
+
+      if (parts.length >= 2) {
+        const season = parts[0];
+        const year = parseInt(parts[1]) || 0;
+        const idx = seasonOrder[season] ?? -1;
+        return [year, idx];
+      }
+
+      return [0, -1];
+    }
+  }
+
+  // DOM references
+  const fileInput = document.getElementById("fileInput");
+  const loadError = document.getElementById("loadError");
+  const courseListEl = document.getElementById("courseList");
+  const courseDetailsEl = document.getElementById("courseDetails");
+
+  // Filter elements
+  const filterDepartment = document.getElementById("filter-department");
+  const filterLevel = document.getElementById("filter-level");
+  const filterCredits = document.getElementById("filter-credits");
+  const filterInstructor = document.getElementById("filter-instructor");
+  const sortSelect = document.getElementById("sort-select");
+  const resetFiltersBtn = document.getElementById("resetFilters");
+
+  // Data arrays
+  let courses = [];
+  let working = [];
+
+  // Handle file upload
+  fileInput.addEventListener("change", e => {
+    const file = e.target.files && e.target.files[0];
+
+    loadError.textContent = "";
+
+    if (!file) {
+      loadError.textContent = "No file selected.";
+      return;
+    }
+
+    const reader = new FileReader();
+
+    // When file loads
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+
+        if (!Array.isArray(parsed))
+          throw new Error("JSON root must be an array.");
+
+        // Normalize JSON objects into Course instances
+        courses = parsed.map(o => new Course(o));
+
+        populateFilters(courses);
+        applyFiltersAndSort();
+
+        fileInput.value = "";   // Reset file input
+      } 
+      catch (err) {
+        loadError.textContent = "Error parsing JSON: " + err.message;
+      }
+    };
+
+    reader.onerror = () => {
+      loadError.textContent = "Error reading file.";
+    };
+
+    reader.readAsText(file);
+  });
+
+
+  /* 
+    Populate dropdown menus (Department, Level, Credits, Instructor)
+  */
+  function populateFilters(arr) {
+    const dep = new Set();
+    const lvl = new Set();
+    const cr = new Set();
+    const ins = new Set();
+
+    arr.forEach(c => {
+      if (c.department) dep.add(c.department);
+      if (c.level !== null) lvl.add(String(c.level));
+      if (c.credits !== null) cr.add(String(c.credits));
+      if (c.instructor) ins.add(c.instructor);
+    });
+
+    fill(filterDepartment, dep);
+    fill(filterLevel, lvl);
+    fill(filterCredits, cr);
+    fill(filterInstructor, ins);
+  }
+
+  // Helper: add options to a <select>
+  function fill(selectEl, values) {
+    const preserve = selectEl.value;
+
+    selectEl.innerHTML = '<option>All</option>';
+
+    [...values].sort().forEach(v => {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = v;
+      selectEl.appendChild(o);
+    });
+
+    // Keep previous value if it still exists
+    if ([...selectEl.options].some(o => o.value === preserve))
+      selectEl.value = preserve;
+  }
+
+  /* 
+    Apply the chosen filters + sorting 
+  */
+  function applyFiltersAndSort() {
+    if (!courses.length) {
+      courseListEl.innerHTML = '<p class="empty">No courses loaded.</p>';
+      courseDetailsEl.innerHTML = '<p class="empty">No course selected.</p>';
+      return;
+    }
+
+    const dep = filterDepartment.value;
+    const lvl = filterLevel.value;
+    const cr = filterCredits.value;
+    const ins = filterInstructor.value;
+
+    // Apply filters
+    working = courses.filter(c => {
+      if (dep !== "All" && c.department !== dep) return false;
+      if (lvl !== "All" && String(c.level) !== lvl) return false;
+      if (cr !== "All" && String(c.credits) !== cr) return false;
+      if (ins !== "All" && c.instructor !== ins) return false;
+      return true;
+    });
+
+    // Apply sorting
+    const s = sortSelect.value;
+
+    if (s === "id-asc")
+      working.sort((a, b) => a.id.localeCompare(b.id));
+
+    else if (s === "id-desc")
+      working.sort((a, b) => b.id.localeCompare(a.id));
+
+    else if (s === "title-asc")
+      working.sort((a, b) => a.title.localeCompare(b.title));
+
+    else if (s === "title-desc")
+      working.sort((a, b) => b.title.localeCompare(a.title));
+
+    else if (s.startsWith("semester")) {
+      working.sort((a, b) => {
+        const ka = a.semesterKey();
+        const kb = b.semesterKey();
+
+        if (ka[0] !== kb[0]) return ka[0] - kb[0];
+        if (ka[1] !== kb[1]) return ka[1] - kb[1];
+
+        return a.semester.localeCompare(b.semester);
+      });
+
+      if (s === "semester-desc")
+        working.reverse();
+    }
+
+    renderList(working);
+  }
+
+
+  /* 
+    Display course list 
+  */
+  function renderList(list) {
+    courseListEl.innerHTML = "";
+
+    if (list.length === 0) {
+      courseListEl.innerHTML = '<p class="empty">No courses match filters.</p>';
+      courseDetailsEl.innerHTML = '<p class="empty">No course selected.</p>';
+      return;
+    }
+
+    list.forEach(c => {
+      const d = document.createElement("div");
+      d.className = "course-item";
+      d.tabIndex = 0;
+
+      d.innerHTML = `
+        <strong>${esc(c.id)}</strong>
+        <div class="muted">${esc(c.title)}</div>
+      `;
+
+      d.onclick = () => showDetails(c);
+      d.onkeydown = e => { if (e.key === "Enter") showDetails(c); };
+
+      courseListEl.appendChild(d);
+    });
+
+    showDetails(list[0]); // Auto-select first item
+  }
+
+
+  /* 
+    Show course details in right pane 
+  */
+  function showDetails(c) {
+    courseDetailsEl.innerHTML = `
+      <h2>${esc(c.id)}</h2>
+
+      <p><strong>Title:</strong> ${esc(c.title)}</p>
+      <p><strong>Department:</strong> ${esc(c.department)}</p>
+      <p><strong>Level:</strong> ${esc(c.level ?? "N/A")}</p>
+      <p><strong>Credits:</strong> ${esc(c.credits ?? "N/A")}</p>
+      <p><strong>Instructor:</strong> ${esc(c.instructor)}</p>
+      <p><strong>Semester:</strong> ${esc(c.semester)}</p>
+
+      <p>${esc(c.description)}</p>
+    `;
+  }
+
+  // HTML escaping for safety
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  // Add event listeners
+  [filterDepartment, filterLevel, filterCredits, filterInstructor, sortSelect]
+    .forEach(el => el.onchange = applyFiltersAndSort);
+
+  resetFiltersBtn.onclick = () => {
+    filterDepartment.value = "All";
+    filterLevel.value = "All";
+    filterCredits.value = "All";
+    filterInstructor.value = "All";
+    sortSelect.value = "none";
+    applyFiltersAndSort();
+  };
+
+</script>
+
+</body>
+</html>
